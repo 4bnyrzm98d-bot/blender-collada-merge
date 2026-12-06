@@ -17,7 +17,8 @@
 from collections import Counter, defaultdict
 
 import bmesh
-from mathutils import kdtree
+import bpy
+from mathutils import Vector, kdtree
 
 
 def build_bmesh(objects):
@@ -32,41 +33,87 @@ def build_bmesh(objects):
     mat_lookup = {}
     skipped = 0
 
+    depsgraph = bpy.context.evaluated_depsgraph_get()
     for obj in objects:
-        me = obj.data
-        mw = obj.matrix_world
-        mirrored = mw.determinant() < 0.0
-        src_uv = me.uv_layers.active
-        verts = [bm.verts.new(mw @ v.co) for v in me.vertices]
-
-        for poly in me.polygons:
-            vids = list(poly.vertices)
-            loops = list(poly.loop_indices)
-            if mirrored:  # negative scale flips winding, undo it
-                vids.reverse()
-                loops.reverse()
-            try:
-                face = bm.faces.new([verts[i] for i in vids])
-            except ValueError:  # face with repeated vertices
-                skipped += 1
-                continue
-
-            mat = None
-            if me.materials and poly.material_index < len(me.materials):
-                mat = me.materials[poly.material_index]
-            key = mat.name if mat else None
-            if key not in mat_lookup:
-                mat_lookup[key] = len(materials)
-                materials.append(mat)
-            face.material_index = mat_lookup[key]
-
-            if src_uv:
-                for loop, li in zip(face.loops, loops):
-                    loop[uv_layer].uv = src_uv.data[li].uv
+        # the evaluated mesh: modifiers (booleans, arrays, geometry nodes) of
+        # a modelled .blend applied; an imported .dae has none
+        ev = obj.evaluated_get(depsgraph)
+        me = ev.to_mesh()
+        try:
+            skipped += _add_mesh(bm, uv_layer, materials, mat_lookup, me, obj.matrix_world)
+        finally:
+            ev.to_mesh_clear()
 
     bm.verts.index_update()
     bm.faces.index_update()
     return bm, materials, skipped
+
+
+def _add_mesh(bm, uv_layer, materials, mat_lookup, me, mw):
+    """Copy one mesh into `bm` in world space. Returns faces skipped."""
+    skipped = 0
+    mirrored = mw.determinant() < 0.0
+    src_uv = me.uv_layers.active
+    verts = [bm.verts.new(mw @ v.co) for v in me.vertices]
+
+    for poly in me.polygons:
+        skipped += _add_face(bm, uv_layer, materials, mat_lookup, me, poly, list(poly.vertices),
+                             list(poly.loop_indices), verts, mirrored, src_uv)
+    return skipped
+
+
+def triangulate_bent(bm, tol=1e-3):
+    """Split every non-planar face (a vertex more than `tol`, 1 mm, off its
+    plane) into triangles. Blender-modelled houses have them (a hip roof
+    dragged out of plane); kept whole, every later step could triangulate
+    such a face differently - points added on its edges move its surface by
+    centimetres and its reversed twin pokes through it. Runs after the
+    double-sided pairs are gone, so a front and its back cannot end up with
+    different diagonals. Returns the number of faces split."""
+    bent = []
+    for f in bm.faces:
+        if len(f.verts) < 4:
+            continue
+        pts = [v.co for v in f.verts]
+        n = Vector()
+        for a, b in zip(pts, pts[1:] + pts[:1]):  # Newell's normal
+            n.x += (a.y - b.y) * (a.z + b.z)
+            n.y += (a.z - b.z) * (a.x + b.x)
+            n.z += (a.x - b.x) * (a.y + b.y)
+        if n.length < 1e-12:
+            continue
+        n.normalize()
+        c = sum(pts, Vector()) / len(pts)
+        if any(abs((p - c).dot(n)) > tol for p in pts):
+            bent.append(f)
+    if bent:
+        bmesh.ops.triangulate(bm, faces=bent, quad_method='BEAUTY', ngon_method='BEAUTY')
+    return len(bent)
+
+
+def _add_face(bm, uv_layer, materials, mat_lookup, me, poly, vids, loops, verts, mirrored, src_uv):
+    """Add one face; returns 1 when it had to be skipped."""
+    if mirrored:  # negative scale flips winding, undo it
+        vids.reverse()
+        loops.reverse()
+    try:
+        face = bm.faces.new([verts[i] for i in vids])
+    except ValueError:  # face with repeated vertices
+        return 1
+
+    mat = None
+    if me.materials and poly.material_index < len(me.materials):
+        mat = me.materials[poly.material_index]
+    key = mat.name if mat else None
+    if key not in mat_lookup:
+        mat_lookup[key] = len(materials)
+        materials.append(mat)
+    face.material_index = mat_lookup[key]
+
+    if src_uv:
+        for loop, li in zip(face.loops, loops):
+            loop[uv_layer].uv = src_uv.data[li].uv
+    return 0
 
 
 def _cluster_vertices(bm, dist):

@@ -150,6 +150,7 @@ def repair_collection(context, collection, s, progress=None):
                 stats["test_overlapping_faces"] = metrics["overlapping_faces"]
                 stats["test_hole_rays"] = metrics["hole_rays"]
                 stats["test_seconds"] = metrics["seconds"]
+                stats["test_missing"] = metrics.get("missing", [])
     if obj is None:
         set_verdict(collection, None, VERDICT_TO_CHECK,
                     [f"repair failed: {stats.get('error', 'unknown error')}"])

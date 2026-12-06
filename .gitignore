@@ -15,6 +15,9 @@ __pycache__/
 *.skp
 *.skb
 *.blend
+*.fbx
+*.obj
+*.mtl
 textures/
 test_models/
 

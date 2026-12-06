@@ -22,7 +22,8 @@ import bmesh
 import bpy
 from mathutils import Vector
 
-from .geometry.build import exact_area, build_bmesh, remove_back_faces, remove_degenerate, weld
+from .geometry.build import (exact_area, build_bmesh, remove_back_faces, remove_degenerate,
+                             triangulate_bent, weld)
 from .geometry.fill import close_gaps, fill_missing_faces
 from .geometry.orient import make_two_sided, mark_open_undersides, orient_outward
 from .geometry.overlap import remove_coplanar_overlaps
@@ -123,10 +124,28 @@ class _Laps:
         self.t = now
 
 
+def boolean_operands(objects):
+    """Objects that only cut others: operands of Boolean modifiers (an object,
+    or every object of an operand collection). In a modelled .blend these are
+    hidden helper boxes, not part of the house."""
+    ops = set()
+    for o in objects:
+        for m in getattr(o, "modifiers", ()):
+            if m.type != 'BOOLEAN':
+                continue
+            if getattr(m, "object", None) is not None:
+                ops.add(m.object)
+            if getattr(m, "collection", None) is not None:
+                ops.update(m.collection.all_objects)
+    return ops
+
+
 def source_objects(collection):
-    """The imported mesh objects of a model (results of earlier runs excluded)."""
-    return [o for o in collection.all_objects
-            if o.type == 'MESH' and not is_generated(o)]
+    """The mesh objects of a model (results of earlier runs and Boolean
+    cutters excluded)."""
+    meshes = [o for o in collection.all_objects if o.type == 'MESH' and not is_generated(o)]
+    ops = boolean_operands(meshes)
+    return [o for o in meshes if o not in ops]
 
 
 def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
@@ -161,6 +180,7 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
                               if back is not None and materials[back] else None)
     stats["verts_welded"] = weld(bm, merge_distance)
     stats["degenerate_removed"] = remove_degenerate(bm, merge_distance)
+    stats["bent_faces_split"] = triangulate_bent(bm)
     lap(stats, "weld")
 
     # Unrelated geometry goes before orientation: a backdrop blocks the rays

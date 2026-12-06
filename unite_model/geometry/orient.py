@@ -18,11 +18,12 @@ import math
 from collections import defaultdict, deque
 
 import bmesh
+from bmesh.geometry import intersect_face_point
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from .build import weld
-from .overlap import remove_coplanar_overlaps
+from .overlap import inside_point, is_concave, remove_coplanar_overlaps
 from .rays import free_directions, hemisphere_dirs, outside_hits, outside_views
 from ..tags import TWO_SIDED_LAYER
 
@@ -90,7 +91,7 @@ def orient_outward(bm, ray_count=48, remove_enclosed=True, on_ground=True,
         n = f.normal
         if n.length < 0.5:  # degenerate, let neighbours decide
             continue
-        c = f.calc_center_median()
+        c = inside_point(f)
         front = free_directions(bvh, c, n, dirs, far, eps, ground)
         back = free_directions(bvh, c, -n, dirs, far, eps, ground)
         if front == 0 and back == 0:
@@ -118,7 +119,7 @@ def orient_outward(bm, ray_count=48, remove_enclosed=True, on_ground=True,
     dense = hemisphere_dirs(enclosed_ray_count)
     for idx in list(enclosed):
         f = bm.faces[idx]
-        c = f.calc_center_median()
+        c = inside_point(f)
         n = f.normal
         front = free_directions(bvh, c, n, dense, far, eps, ground)
         back = free_directions(bvh, c, -n, dense, far, eps, ground)
@@ -212,7 +213,7 @@ def orient_outward(bm, ray_count=48, remove_enclosed=True, on_ground=True,
 def _sample_points(face, inset=0.05, max_samples=400):
     """Points spread over `face`: a triangular grid (about 10 cm apart, at most
     `max_samples`) and five points along every edge, `inset` inside."""
-    c = face.calc_center_median()
+    c = inside_point(face)
     pts = [c]
     for e in face.edges:
         a, b = e.verts[0].co, e.verts[1].co
@@ -230,6 +231,8 @@ def _sample_points(face, inset=0.05, max_samples=400):
         for i in range(1, n):
             for j in range(1, n - i):
                 pts.append(a + (b - a) * (i / n) + (d - a) * (j / n))
+    if is_concave(face):  # the fan and the pull to the centre reach outside
+        pts = [p for p in pts if intersect_face_point(face, p)] or [c]
     return pts
 
 

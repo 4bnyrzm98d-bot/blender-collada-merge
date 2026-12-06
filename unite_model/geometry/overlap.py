@@ -33,7 +33,10 @@ from mathutils.bvhtree import BVHTree
 
 def face_samples(face, inset=0.01, spacing=0.05, max_samples=200):
     """Points inside `face`: a triangular grid (about 5 cm apart, at most
-    `max_samples`), pulled `inset` towards the centre so none lies on an edge."""
+    `max_samples`), pulled `inset` towards the centre so none lies on an edge.
+    The grid is laid over a fan of triangles; on a concave face (Boolean
+    cuts) the fan reaches outside, so there only points really inside the
+    face are kept."""
     vs = [v.co for v in face.verts]
     c = face.calc_center_median()
     pts = []
@@ -48,7 +51,55 @@ def face_samples(face, inset=0.01, spacing=0.05, max_samples=200):
                 if q.length > 1e-9:
                     p = p + q * min(0.5, inset / q.length)
                 pts.append(p)
+    if len(vs) > 3 and not _convex(vs, face.normal):
+        pts = [p for p in pts if intersect_face_point(face, p)]
+        if not pts:
+            pts = [p for p in fan_grid(face, 12) if intersect_face_point(face, p)]
     return pts or [c]
+
+
+def fan_grid(face, n):
+    """Plain grid points over the fan triangles of `face` (may lie outside a
+    concave face)."""
+    vs = [v.co for v in face.verts]
+    out = []
+    for k in range(1, len(vs) - 1):
+        a, b, d = vs[0], vs[k], vs[k + 1]
+        for i in range(1, n):
+            for j in range(1, n - i):
+                out.append(a + (b - a) * (i / n) + (d - a) * (j / n))
+    return out
+
+
+def is_concave(face):
+    return len(face.verts) > 3 and not _convex([v.co for v in face.verts], face.normal)
+
+
+def inside_point(face):
+    """A point on `face`: its centre, or - when the centre lies outside a
+    concave face (an L-shaped wall from a Boolean cut) - a point of a grid
+    over the face that lies inside it."""
+    c = face.calc_center_median()
+    if not is_concave(face) or intersect_face_point(face, c):
+        return c
+    for n in (6, 12, 24):
+        inside = [p for p in fan_grid(face, n) if intersect_face_point(face, p)]
+        if inside:
+            # the inside point farthest from the outline: away from edges
+            return max(inside, key=lambda p: min((p - v.co).length for v in face.verts))
+    return c
+
+
+def _convex(vs, normal, eps=1e-3):
+    """True when no corner of the polygon `vs` turns against `normal`
+    (straight corners - points on an edge, also with float noise - count
+    as convex)."""
+    m = len(vs)
+    for i in range(m):
+        a, b, c = vs[i - 1], vs[i], vs[(i + 1) % m]
+        if (b - a).cross(c - b).dot(normal) < -eps * max((b - a).length * (c - b).length, 1e-12):
+            return False
+    return True
 
 
 def find_overlaps(bm, plane_tol=2e-4, same_dir=0.999, only=None):
@@ -142,7 +193,7 @@ def _remove_pass(bm, plane_tol, only=None):
                                              plane_co=a, plane_no=no.normalized())
                 pieces = far + [x for x in res["geom"]
                                 if isinstance(x, bmesh.types.BMFace) and in_plane(x)]
-        drop = [p for p in pieces if in_plane(p) and _inside_any(p.calc_center_median(), covers)]
+        drop = [p for p in pieces if in_plane(p) and _inside_any(inside_point(p), covers)]
         if drop:
             cut += 1
             area += sum(p.calc_area() for p in drop)

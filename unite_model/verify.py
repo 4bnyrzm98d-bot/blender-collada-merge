@@ -166,6 +166,8 @@ def verify_bmesh(bm, ref_bm, grid=120, probe=0.02, depth_tol=0.25, progress=None
         progress(1.0)
 
     worst = sorted(back_faces.items(), key=lambda x: -x[1])
+    ref_bm.faces.ensure_lookup_table()
+    ref_faces = ref_bm.faces
     metrics = {
         "rays_hit": rays_hit,
         "back_hits": back,
@@ -181,6 +183,11 @@ def verify_bmesh(bm, ref_bm, grid=120, probe=0.02, depth_tol=0.25, progress=None
                            if i not in back_faces][:100]),
         "worst_back": [{"face": i, "hits": c, "front": front_faces.get(i, 0),
                         "area": round(bm.faces[i].calc_area(), 4)} for i, c in worst[:5]],
+        # faces of the reference that the result lost (where to look)
+        "missing": [{"center": [round(x, 3) for x in ref_faces[i].calc_center_median()],
+                     "normal": [round(x, 3) for x in ref_faces[i].normal],
+                     "area": round(ref_faces[i].calc_area(), 4), "rays": c}
+                    for i, c in sorted(hole_faces.items(), key=lambda x: -x[1])[:10]],
         "grid": grid,
     }
     metrics.update(topology_counts(bm))

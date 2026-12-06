@@ -17,8 +17,12 @@ the Import section shows a red warning.
    its own collection and models are laid out in a grid, so imports never land on top of each
    other. *Arrange Scene* re-arranges everything already in the scene.
 2. **Repair** – for every model collection:
-   - all pieces are copied into one world-space mesh; the back face of every SketchUp
+   - all pieces are copied into one world-space mesh, as Blender shows them: modifiers applied
+     (Boolean, Array, Geometry Nodes …), objects used as Boolean cutters left out – so houses
+     modelled in Blender work too, not only COLLADA imports; the back face of every SketchUp
      double-sided pair is removed *before* welding (0.1 mm); degenerate and zero-area faces go;
+     non-planar polygons (over 1 mm) are split into triangles, so the surface and its twins
+     cannot be triangulated differently later;
    - unrelated geometry (loose sheets, far parts, neighbouring buildings, ground strips) is
      moved to a hidden `<name>_removed` object;
    - narrow slits (up to 0.4 m) are bridged, missing planar faces (e.g. floors) are filled;
@@ -107,6 +111,22 @@ the path of the `unite_model` folder (or its `__init__.py`).
 | `batch_verify.py` | batch with GLB export/re-import check, crack-filtered ("solid") metrics and per-face diagnostics |
 | `launch_batch.py` | start several background workers in parallel |
 | `summarize_batch.py` | summarize the JSONL results |
+| `check_folder.py` | check a whole folder (`.dae`, `.blend`, `.fbx`, `.obj`) in parallel workers; passing models go as GLB to the output folder, the others to a "to check" folder, mirrored subfolders; writes `report.csv` and `summary.json` |
+
+`check_folder.py` example:
+
+```
+blender --background --factory-startup --python tools/check_folder.py -- \
+    --plugin unite_model --input Modely --output Correct_models1 \
+    --to-check To_check_models1 --report To_check_models1/_report \
+    --known Smejkal_varka_1 --workers 6
+```
+
+Of several files of one model (same name in one folder) one format is used: `.dae`, then
+`.blend`, `.fbx`, `.obj`; `.skp` is listed as unsupported. A `.blend` is taken as it looks:
+its visible, renderable meshes with modifiers applied (Boolean cutters, hidden reference
+planes and helper objects stay out). `--known` marks files identical to one already checked.
+A worker that crashes is restarted; a model that crashes Blender twice is reported as an error.
 
 Test models are not part of this repository.
 
