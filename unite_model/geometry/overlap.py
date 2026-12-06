@@ -102,9 +102,9 @@ def _convex(vs, normal, eps=1e-3):
     return True
 
 
-def find_overlaps(bm, plane_tol=2e-4, same_dir=0.999, only=None, depth=0.0, opposite=False):
-    """{face: (share covered, set of covering faces)} for every face (of
-    `only`, if given) that has at least one sample point inside another
+def find_overlaps(bm, plane_tol=2e-4, same_dir=0.999, depth=0.0, opposite=False):
+    """{face: (share covered, set of covering faces)} for every face that has
+    at least one sample point inside another
     same-direction coplanar face - or, with `depth`, inside a same-direction
     face lying up to `depth` IN FRONT of it (a second layer of a wall a few
     millimetres or centimetres before it: from outside only the front layer
@@ -116,7 +116,7 @@ def find_overlaps(bm, plane_tol=2e-4, same_dir=0.999, only=None, depth=0.0, oppo
     bvh = BVHTree.FromBMesh(bm)
     faces = bm.faces
     found = {}
-    for f in (faces if only is None else [x for x in only if x.is_valid]):
+    for f in faces:
         if f.calc_area() < 1e-8:
             continue
         n = f.normal
@@ -158,11 +158,17 @@ def _inside_any(point, faces):
     return any(g.is_valid and intersect_face_point(g, point) for g in faces)
 
 
-def _remove_pass(bm, plane_tol, only=None, depth=0.0, opposite=False, keepers=None):
-    found = find_overlaps(bm, plane_tol, only=only, depth=depth, opposite=opposite)
+# overlaps smaller than this (10 cm2) do not flicker visibly; the test ignores
+# them too. Cutting them anyway only makes slivers along the cover's outline,
+# which the next pass would cut again.
+MIN_OVERLAP_AREA = 1e-3
+
+
+def _remove_pass(bm, plane_tol, depth=0.0, opposite=False, keepers=None):
+    found = find_overlaps(bm, plane_tol, depth=depth, opposite=opposite)
     cut, area = 0, 0.0
     for f in sorted(found, key=lambda x: -x.calc_area()):
-        if not f.is_valid:
+        if not f.is_valid or found[f][0] * f.calc_area() < MIN_OVERLAP_AREA:
             continue
         covers = [g for g in found[f][1] if g.is_valid]
         if not covers:
@@ -212,7 +218,7 @@ def _remove_pass(bm, plane_tol, only=None, depth=0.0, opposite=False, keepers=No
     return cut, area
 
 
-def remove_coplanar_overlaps(bm, plane_tol=2e-4, passes=3, only=None, depth=0.0):
+def remove_coplanar_overlaps(bm, plane_tol=2e-4, passes=3, depth=0.0):
     """Remove the part of every face that lies on another same-direction face.
 
     Faces are handled from the largest: each is cut along the outlines of the
@@ -221,8 +227,7 @@ def remove_coplanar_overlaps(bm, plane_tol=2e-4, passes=3, only=None, depth=0.0)
     exactly one layer - and a small face drawn onto a wall (a sign, a door, a
     panel) stays visible while the wall gets a hole under it. Cuts split the
     shared edges, so neighbours get the new vertices too (no T-junctions).
-    A few passes catch overlaps the first sampling missed. With `only`, just
-    those faces are cut (where they lie on others), the others stay whole.
+    A few passes catch overlaps the first sampling missed.
     With `depth`, a face is also cut where a same-direction face lies up to
     `depth` in front of it (the hidden back layer goes, the visible one
     stays).
@@ -230,9 +235,7 @@ def remove_coplanar_overlaps(bm, plane_tol=2e-4, passes=3, only=None, depth=0.0)
     """
     total_cut, total_area = 0, 0.0
     for _ in range(passes):
-        cut, area = _remove_pass(bm, plane_tol, only, depth)
-        if only is not None:
-            break
+        cut, area = _remove_pass(bm, plane_tol, depth)
         total_cut += cut
         total_area += area
         if not cut:
@@ -260,7 +263,7 @@ def merge_back_to_back(bm, plane_tol=2e-4):
     return {f for f in keepers if f.is_valid}
 
 
-def overlapping_faces(bm, plane_tol=2e-4, min_area=1e-3, depth=0.0):
+def overlapping_faces(bm, plane_tol=2e-4, min_area=MIN_OVERLAP_AREA, depth=0.0):
     """Indices of faces that still lie on another same-direction face over at
     least `min_area` (10 cm2; smaller slivers do not flicker visibly), for the
     test. Reversed two-sided twins point the other way: not counted."""

@@ -33,7 +33,6 @@ def _pipeline_kwargs(s):
         remove_enclosed=s.remove_enclosed,
         on_ground=s.on_ground,
         two_sided=s.two_sided,
-        two_sided_mode=s.two_sided_mode,
         remove_unrelated=s.remove_unrelated,
         keep_buildings=s.keep_buildings,
         keep_distance=s.keep_distance,
@@ -83,18 +82,22 @@ def set_verdict(collection, obj, verdict, reasons, metrics=None):
         obj["unite_test_back_faces"] = metrics["back_face_ids"]
 
 
-def test_result(collection, obj, s, progress=None):
+def test_result(collection, obj, s, progress=None, ref_bm=None):
     """Test the result `obj` of `collection` against a reference built from the
-    source objects at their current position (call inside at_home).
+    source objects at their current position (call inside at_home). A
+    reference the repair has just made (unite_bmesh reference_out) is used
+    and freed instead of building it again.
 
     Returns (verdict, reasons, metrics) and stores them (set_verdict).
     """
     t0 = time.time()
-    kwargs = _pipeline_kwargs(s)
-    kwargs.update(fix_normals=False, remove_enclosed=False, two_sided=False, keep_removed=False)
-    ref_bm = bm = None
+    bm = None
     try:
-        ref_bm, _materials, _stats, _removed = unite_bmesh(collection, **kwargs)
+        if ref_bm is None:
+            kwargs = _pipeline_kwargs(s)
+            kwargs.update(fix_normals=False, remove_enclosed=False, two_sided=False,
+                          keep_removed=False)
+            ref_bm, _materials, _stats, _removed = unite_bmesh(collection, **kwargs)
         if ref_bm is None:
             raise RuntimeError("source objects are missing (deleted?)")
         bm = mesh_bmesh(obj.data)  # mesh coordinates = imported world coordinates
@@ -139,10 +142,14 @@ def repair_collection(context, collection, s, progress=None):
     the reference is built from them.
     """
     with at_home(context, collection) as arranged:
+        reference = [] if s.test_after_unite else None
         obj, stats = unite_collection(collection, smooth_angle=s.smooth_angle,
-                                      **_pipeline_kwargs(s))
+                                      reference_out=reference, **_pipeline_kwargs(s))
+        ref_bm = reference[0] if reference else None
         if obj is not None and s.test_after_unite:
-            verdict, reasons, metrics = test_result(collection, obj, s, progress)
+            verdict, reasons, metrics = test_result(collection, obj, s, progress, ref_bm)
+        elif ref_bm is not None:
+            ref_bm.free()
             stats["test"] = verdict
             stats["test_reason"] = "; ".join(reasons)
             if metrics is not None:

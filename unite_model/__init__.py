@@ -28,6 +28,12 @@ a single object and repairs what double-sided SketchUp exports break:
    underlays, photo backdrops, stray parts far away and neighbour houses.
    These are found per connected part and moved to a hidden "_removed"
    object.
+5. Surfaces lying twice on top of each other (or a few cm apart) flicker
+   (z-fighting): only one layer is kept. Faces seen from both sides get a
+   two-sided (glTF doubleSided) material instead of a second layer.
+
+Houses modelled in Blender (.blend) work too: the meshes are taken with
+their modifiers applied and Boolean cutters left out.
 
 Every result is then tested with rays from outside and the scene is sorted
 into the collections "Correct" and "To check".
@@ -38,7 +44,7 @@ Support importer, repairs and tests them and exports the results as glTF 2.0
 
 Package layout:
 
-    geometry/    pure bmesh steps (build, unrelated, fill, orient, rays)
+    geometry/    pure bmesh steps (build, unrelated, fill, orient, overlap, rays)
     pipeline     collection -> one united object
     verify       automatic test of a result (Correct / To check)
     workflow     repair + test of one model with the panel settings

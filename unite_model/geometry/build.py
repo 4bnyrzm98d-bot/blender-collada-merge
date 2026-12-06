@@ -62,24 +62,32 @@ def _add_mesh(bm, uv_layer, materials, mat_lookup, me, mw):
     return skipped
 
 
+def newell_normal(points):
+    """Unnormalised normal of the polygon `points` (Newell's method: robust for
+    non-planar and concave polygons)."""
+    n = Vector()
+    for a, b in zip(points, points[1:] + points[:1]):
+        n.x += (a.y - b.y) * (a.z + b.z)
+        n.y += (a.z - b.z) * (a.x + b.x)
+        n.z += (a.x - b.x) * (a.y + b.y)
+    return n
+
+
 def triangulate_bent(bm, tol=1e-3):
     """Split every non-planar face (a vertex more than `tol`, 1 mm, off its
     plane) into triangles. Blender-modelled houses have them (a hip roof
     dragged out of plane); kept whole, every later step could triangulate
     such a face differently - points added on its edges move its surface by
-    centimetres and its reversed twin pokes through it. Runs after the
-    double-sided pairs are gone, so a front and its back cannot end up with
-    different diagonals. Returns the number of faces split."""
+    centimetres from where the test's reference has it. Runs after the
+    double-sided pairs are gone (a front and its back cannot end up with
+    different diagonals) and after the hole filling (a filled ring may be
+    up to 5 cm off its plane). Returns the number of faces split."""
     bent = []
     for f in bm.faces:
         if len(f.verts) < 4:
             continue
         pts = [v.co for v in f.verts]
-        n = Vector()
-        for a, b in zip(pts, pts[1:] + pts[:1]):  # Newell's normal
-            n.x += (a.y - b.y) * (a.z + b.z)
-            n.y += (a.z - b.z) * (a.x + b.x)
-            n.z += (a.x - b.x) * (a.y + b.y)
+        n = newell_normal(pts)
         if n.length < 1e-12:
             continue
         n.normalize()

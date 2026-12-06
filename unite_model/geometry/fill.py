@@ -19,7 +19,7 @@ from collections import defaultdict
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from .build import weld
+from .build import newell_normal, weld
 from ..tags import FLOOR_LAYER
 
 
@@ -96,11 +96,7 @@ def close_gaps(bm, max_gap=0.4, merge_distance=1e-4, min_edge=0.02):
 def _plane_fit(points):
     """Centre and normal of the best plane through `points` (Newell)."""
     c = sum(points, Vector()) / len(points)
-    n = Vector()
-    for a, b in zip(points, points[1:] + points[:1]):
-        n.x += (a.y - b.y) * (a.z + b.z)
-        n.y += (a.z - b.z) * (a.x + b.x)
-        n.z += (a.x - b.x) * (a.y + b.y)
+    n = newell_normal(points)
     return c, (n.normalized() if n.length > 1e-12 else n)
 
 

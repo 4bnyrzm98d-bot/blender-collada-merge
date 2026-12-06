@@ -25,8 +25,7 @@ from mathutils import Vector
 from .geometry.build import (exact_area, build_bmesh, remove_back_faces, remove_degenerate,
                              triangulate_bent, weld)
 from .geometry.fill import close_gaps, fill_missing_faces
-from .geometry.orient import (make_two_sided, make_two_sided_by_material, mark_open_undersides,
-                              orient_outward)
+from .geometry.orient import make_two_sided_by_material, mark_open_undersides, orient_outward
 from .geometry.overlap import merge_back_to_back, remove_coplanar_overlaps
 from .geometry.unrelated import describe_parts, find_unrelated
 from .tags import FLOOR_LAYER, REMOVED_TAG, RESULT_TAG, TWO_SIDED_LAYER, is_generated
@@ -118,6 +117,18 @@ def remove_previous_results(collection):
 LAYER_DEPTH = 0.03
 
 
+def _floors_down(bm):
+    """A filled floor closes the house from below: it always points down."""
+    floor_layer = bm.faces.layers.int.get(FLOOR_LAYER)
+    if floor_layer is None:
+        return
+    up = [f for f in bm.faces if f[floor_layer] and f.normal.z > 0.0]
+    if up:
+        bmesh.ops.reverse_faces(bm, faces=up)
+        bm.normal_update()
+    bm.faces.layers.int.remove(floor_layer)
+
+
 class _Laps:
     """Seconds spent in each pipeline step, stored as stats["time_<step>"]."""
 
@@ -155,9 +166,10 @@ def source_objects(collection):
 
 
 def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
-                remove_enclosed=True, on_ground=True, two_sided=True, two_sided_mode='MATERIAL', ray_count=48,
+                remove_enclosed=True, on_ground=True, two_sided=True, ray_count=48,
                 remove_unrelated=True, keep_buildings='MAIN', keep_distance=1.0,
-                keep_removed=True, remove_ground=True, close_gap=0.4, fill_holes=True):
+                keep_removed=True, remove_ground=True, close_gap=0.4, fill_holes=True,
+                reference_out=None):
     """Run the geometry pipeline on all meshes of `collection`.
 
     Nothing in the scene changes. Returns (bm, materials, stats, removed_bm):
@@ -165,6 +177,18 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
     statistics, and the faces removed as unrelated (None unless keep_removed).
     The caller frees both bmeshes. Returns (None, None, stats, None) when the
     collection has no meshes.
+
+    Order: everything that changes WHICH faces exist and how they are shaped
+    (back faces, welding, unrelated parts, slits, holes, non-planar faces)
+    comes before the orientation rays, so they see the final surface; what
+    needs final orientation (same-direction layers, back-to-back pairs) comes
+    after it; making faces two-sided is last.
+
+    With a list as `reference_out`, a copy of the mesh before orientation is
+    appended to it: exactly what the test builds as its reference (the same
+    pipeline with fix_normals, remove_enclosed and two_sided off), so the test
+    does not have to run the first half of the pipeline again. The caller
+    frees it.
     """
     sources = source_objects(collection)
     if not sources:
@@ -186,7 +210,6 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
                               if back is not None and materials[back] else None)
     stats["verts_welded"] = weld(bm, merge_distance)
     stats["degenerate_removed"] = remove_degenerate(bm, merge_distance)
-    stats["bent_faces_split"] = triangulate_bent(bm)
     lap(stats, "weld")
 
     # Unrelated geometry goes before orientation: a backdrop blocks the rays
@@ -228,18 +251,18 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
         count, area = fill_missing_faces(bm)
         stats["holes_filled"] = count
         stats["hole_area"] = round(area, 2)
+    stats["bent_faces_split"] = triangulate_bent(bm)
     lap(stats, "fill")
+
+    if reference_out is not None:
+        ref = bm.copy()
+        _floors_down(ref)
+        remove_degenerate(ref, merge_distance)
+        reference_out.append(ref)
 
     if fix_normals and bm.faces:
         stats.update(orient_outward(bm, ray_count, remove_enclosed, on_ground))
-    floor_layer = bm.faces.layers.int.get(FLOOR_LAYER)
-    if floor_layer is not None:
-        # a filled floor closes the house from below: it always points down
-        up = [f for f in bm.faces if f[floor_layer] and f.normal.z > 0.0]
-        if up:
-            bmesh.ops.reverse_faces(bm, faces=up)
-            bm.normal_update()
-        bm.faces.layers.int.remove(floor_layer)
+    _floors_down(bm)
     lap(stats, "orient")
 
     if fix_normals and bm.faces:
@@ -248,7 +271,7 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
         stats["overlap_faces_fixed"] = changed
         stats["overlap_area"] = round(area, 3)
 
-    if fix_normals and two_sided and two_sided_mode == 'MATERIAL' and bm.faces:
+    if fix_normals and two_sided and bm.faces:
         # create the layer first: a new layer invalidates face references
         layer = bm.faces.layers.int.get(TWO_SIDED_LAYER) or bm.faces.layers.int.new(TWO_SIDED_LAYER)
         keep = merge_back_to_back(bm)
@@ -261,13 +284,9 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
     stats["degenerate_removed"] += remove_degenerate(bm, merge_distance)
     lap(stats, "overlaps")
 
-    # Last geometry step: nothing may weld after the twins exist.
     if two_sided:
         stats["open_undersides"] = mark_open_undersides(bm) if fix_normals else 0
-        if two_sided_mode == 'MATERIAL':
-            stats["two_sided_faces"] = make_two_sided_by_material(bm, materials)
-        else:
-            stats["two_sided_faces"] = make_two_sided(bm)
+        stats["two_sided_faces"] = make_two_sided_by_material(bm, materials)
     else:
         layer = bm.faces.layers.int.get(TWO_SIDED_LAYER)
         if layer is not None:
@@ -277,11 +296,11 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
 
 
 def unite_collection(collection, merge_distance=1e-4, fix_normals=True,
-                     remove_enclosed=True, on_ground=True, two_sided=True, two_sided_mode='MATERIAL',
+                     remove_enclosed=True, on_ground=True, two_sided=True,
                      smooth_angle=math.radians(30.0), ray_count=48,
                      remove_unrelated=True, keep_buildings='MAIN',
                      keep_distance=1.0, keep_removed=True, remove_ground=True,
-                     close_gap=0.4, fill_holes=True):
+                     close_gap=0.4, fill_holes=True, reference_out=None):
     """Create one mesh object from all meshes in `collection`.
 
     The source objects are not modified. Faces that do not belong to the
@@ -291,11 +310,10 @@ def unite_collection(collection, merge_distance=1e-4, fix_normals=True,
     bm, materials, stats, removed_bm = unite_bmesh(
         collection, merge_distance=merge_distance, fix_normals=fix_normals,
         remove_enclosed=remove_enclosed, on_ground=on_ground, two_sided=two_sided,
-        two_sided_mode=two_sided_mode,
         ray_count=ray_count, remove_unrelated=remove_unrelated,
         keep_buildings=keep_buildings, keep_distance=keep_distance,
         keep_removed=keep_removed, remove_ground=remove_ground,
-        close_gap=close_gap, fill_holes=fill_holes)
+        close_gap=close_gap, fill_holes=fill_holes, reference_out=reference_out)
     if bm is None:
         return None, stats
 

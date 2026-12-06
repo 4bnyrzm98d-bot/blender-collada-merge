@@ -36,9 +36,8 @@ the Import section shows a red warning.
      under eaves, faces that point up with nothing below them – passage floors, steps, cornice
      tops, eaves without soffit) get a two-sided variant of their material (`<name>_2s`,
      backface culling off → glTF `doubleSided: true`). There is only one layer of faces, so
-     nothing flickers, in a glTF viewer or in Blender's viewport. *Two-Sided By: Reversed Copy*
-     switches back to the old reversed copies (1 cm behind, with rims) for viewers that ignore
-     `doubleSided`; shading uses area-weighted custom normals.
+     nothing flickers, in a glTF viewer or in Blender's viewport (export with *Materials* on,
+     otherwise the information is lost); shading uses area-weighted custom normals.
 3. **Test** – right after the repair (or with *Test All Models* later) the result is
    "photographed" with rays from 97 directions above the horizon and compared with a reference
    (the same model without orientation and without removed faces). A model is **Correct** when
@@ -92,6 +91,18 @@ unite_model/
     ├── operators.py     buttons
     └── panels.py        sidebar panels
 ```
+
+Order of the repair steps (`pipeline.unite_bmesh`) – everything that decides which faces exist
+comes before the orientation rays, what needs the final orientation comes after them:
+
+1. build (evaluated meshes, Boolean cutters left out) → remove SketchUp back faces → weld →
+   remove slivers
+2. remove unrelated geometry (before the rays: a backdrop would block them)
+3. close slits, fill missing faces, split non-planar faces (the test's reference is taken here)
+4. orient outward, remove enclosed faces, mark two-sided faces; filled floors point down
+5. remove same-direction layers (coplanar or up to 3 cm behind), merge back-to-back pairs,
+   remove slivers left by the cuts
+6. mark open undersides, make marked faces two-sided by material
 
 Dependencies go one way: `geometry` ← `pipeline` ← `verify`/`workflow` ← `sorting`/`batch` ← `ui`.
 Only `ui` defines Blender classes.

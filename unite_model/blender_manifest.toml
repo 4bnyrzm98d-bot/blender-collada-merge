@@ -3,7 +3,7 @@ schema_version = "1.0.0"
 # Example of manifest file for a Blender extension
 # Change the values according to your extension
 id = "unite_model"
-version = "1.1.0"
+version = "1.2.0"
 name = "Unite_model"
 tagline = "Join imported COLLADA houses into one mesh with outward normals"
 maintainer = "Matěj Musil"
@@ -59,7 +59,7 @@ license = [
 # For longer explanations use the documentation or detail page.
 #
 [permissions]
-files = "Import COLLADA (.dae) files and export glTF (.glb) files and a CSV report"
+files = "Import COLLADA files, export glTF files and a CSV report"
 
 # Optional: build settings.
 # https://docs.blender.org/manual/en/dev/advanced/extensions/command_line_arguments.html#command-line-args-extension-build

@@ -18,16 +18,17 @@ with a reference: the same model united WITHOUT orientation and WITHOUT
 removing hidden faces (so nothing visible is missing in it).
 
 * back hit - a ray from outside lands on the back side of a result face, i.e.
-  the face shows red in Face Orientation. Faces with a reversed twin
-  (two-sided faces) and the underside of the base (points down on purpose)
-  do not count.
+  the face shows red in Face Orientation. Two-sided faces (material
+  doubleSided, face attribute unite_double_sided; or a coincident reversed
+  copy) and the underside of the base (points down on purpose) do not count.
 * hole - a ray hits the reference but passes the result (or lands more than
   1 cm deeper): a visible face was deleted.
 * back hit from below - a vertical ray from under the model lands on the
   back of a face: the bottom of the model shows red (a passage floor, a
   step or an eave seen from below).
-* overlapping faces - two faces in the same plane, pointing the same way,
-  partly on top of each other: the surface flickers (z-fighting).
+* overlapping faces - two faces in the same plane (or up to 3 cm behind one
+  another), pointing the same way, partly on top of each other: the surface
+  flickers (z-fighting).
 
 Oblique views come only from above the horizon: from below they enter the
 open bottom of a model and see things nobody can see. The bottom itself is
@@ -71,8 +72,8 @@ def _position_key(face):
 
 def topology_counts(bm):
     """Duplicate faces (same vertices), zero-area faces, faces lying on another
-    face pointing the same way or up to 3 cm behind one (z-fighting), edges whose two faces disagree on
-    winding (invisible, reported only)."""
+    face pointing the same way or up to 3 cm behind one (z-fighting), edges
+    whose two faces disagree on winding (invisible, reported only)."""
     keys, dup = set(), 0
     for f in bm.faces:
         k = frozenset(v.index for v in f.verts)
@@ -103,11 +104,11 @@ def verify_bmesh(bm, ref_bm, grid=120, probe=0.02, depth_tol=0.25, progress=None
     by_pos = {}
     for f in bm.faces:
         by_pos.setdefault(_position_key(f), []).append(f.index)
-    has_twin = {i for group in by_pos.values() if len(group) > 1 for i in group}
+    two_sided = {i for group in by_pos.values() if len(group) > 1 for i in group}
     # faces shown from both sides by their material (glTF doubleSided)
     ds = bm.faces.layers.int.get(DOUBLE_SIDED_ATTR)
     if ds is not None:
-        has_twin |= {f.index for f in bm.faces if f[ds]}
+        two_sided |= {f.index for f in bm.faces if f[ds]}
     base = {f.index for f in bm.faces
             if f.normal.z < -0.999 and all(abs(v.co.z - lo.z) < 0.02 for v in f.verts)}
     normals = [f.normal.copy() for f in bm.faces]
@@ -143,7 +144,7 @@ def verify_bmesh(bm, ref_bm, grid=120, probe=0.02, depth_tol=0.25, progress=None
                 rays_hit += 1
                 if normals[idx].dot(d) >= 0.0:
                     front_faces[idx] = front_faces.get(idx, 0) + 1
-                elif idx not in has_twin and solid(bvh, o, d, u, w, dist):
+                elif idx not in two_sided and solid(bvh, o, d, u, w, dist):
                     if idx in base:
                         back_base += 1
                     else:
@@ -162,7 +163,7 @@ def verify_bmesh(bm, ref_bm, grid=120, probe=0.02, depth_tol=0.25, progress=None
         for b in range(grid):
             o = Vector((x, lo.y + (hi.y - lo.y) * (b + 0.5) / grid, lo.z - 1.0))
             _loc, _n, idx, dist = bvh.ray_cast(o, up, far)
-            if idx is None or normals[idx].z <= 0.0 or idx in has_twin:
+            if idx is None or normals[idx].z <= 0.0 or idx in two_sided:
                 continue
             if solid(bvh, o, -up, ub, wb, dist):
                 bottom += 1

@@ -101,18 +101,10 @@ class UniteModelSettings(bpy.types.PropertyGroup):
     )
     two_sided: BoolProperty(
         name="Free-Standing Faces Two-Sided", default=True,
-        description="Faces open to the outside on both sides (free-standing walls, "
-                    "canopies, fences) get a reversed copy so they look right from both sides",
-    )
-    two_sided_mode: EnumProperty(
-        name="Two-Sided By",
-        items=(('MATERIAL', "Material (glTF doubleSided)",
-                "The face is drawn from both sides by its material: no second layer, "
-                "no z-fighting"),
-               ('GEOMETRY', "Reversed Copy",
-                "A reversed copy of the face (1 cm behind it where only its back is "
-                "seen a little); for viewers that ignore doubleSided")),
-        default='MATERIAL',
+        description="Faces seen from both sides (free-standing walls, canopies, fences, "
+                    "undersides left open) get a two-sided variant of their material "
+                    "(glTF doubleSided), so they look right from both sides without a "
+                    "second layer of faces",
     )
     on_ground: BoolProperty(
         name="Stands on Ground", default=True,
@@ -188,7 +180,8 @@ class UniteModelSettings(bpy.types.PropertyGroup):
     )
     export_materials: BoolProperty(
         name="Materials", default=True,
-        description="Export materials and textures",
+        description="Export materials and textures. Needed for two-sided faces: "
+                    "without materials glTF draws every face from the front only",
     )
     export_yup: BoolProperty(
         name="+Y Up", default=True,

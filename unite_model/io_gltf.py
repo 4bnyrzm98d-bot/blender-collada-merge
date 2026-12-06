@@ -42,8 +42,11 @@ def verdict_folder(obj):
 
 
 def export_subdir(obj):
-    """Folder path below the export folder: the import's subfolder ('' if none)."""
-    return obj.get("unite_subdir", "")
+    """Folder path below the export folder: the import's subfolder ('' if none).
+    Only relative parts are kept, so an export never lands outside the export
+    folder (an absolute path or '..' in the stored property)."""
+    rel = str(obj.get("unite_subdir", "")).replace("\\", "/")
+    return os.path.join(*[p.strip() for p in rel.split("/") if p.strip() not in ("", ".", "..")] or [""])
 
 
 def export_glb(context, obj, filepath, s):
