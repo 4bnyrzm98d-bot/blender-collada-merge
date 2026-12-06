@@ -25,7 +25,7 @@ from mathutils.bvhtree import BVHTree
 from .build import weld
 from .overlap import inside_point, is_concave, remove_coplanar_overlaps
 from .rays import free_directions, hemisphere_dirs, outside_hits, outside_views
-from ..tags import TWO_SIDED_LAYER
+from ..tags import DOUBLE_SIDED_ATTR, TWO_SIDED_LAYER
 
 RIM_LAYER = "unite_rim"
 
@@ -294,6 +294,57 @@ def spread_two_sided(bm, layer, plane_tol=1e-4):
             added += 1
             stack.append(g)
     return added
+
+
+def two_sided_material(mat):
+    """The variant of `mat` shown from both sides (backface culling off, so
+    glTF exports it with doubleSided: true). Shared by all models."""
+    import bpy
+    if mat is not None and not mat.use_backface_culling:
+        return mat  # already two-sided
+    name = (mat.name if mat is not None else "unite") + "_2s"
+    var = bpy.data.materials.get(name)
+    if var is None:
+        var = mat.copy() if mat is not None else bpy.data.materials.new(name)
+        var.name = name
+        var.use_backface_culling = False
+        var["unite_two_sided_of"] = mat.name if mat is not None else ""
+    return var
+
+
+def make_two_sided_by_material(bm, materials):
+    """Make every face marked in TWO_SIDED_LAYER two-sided through its
+    material instead of a reversed copy: the face gets the doubleSided variant
+    of its material (appended to `materials`) and the face attribute
+    DOUBLE_SIDED_ATTR. No second layer of faces - nothing to z-fight with,
+    neither in a glTF viewer nor in Blender's viewport (which draws back
+    faces) - and the back side is shaded with the reversed normal.
+    Returns the number of faces made two-sided."""
+    layer = bm.faces.layers.int.get(TWO_SIDED_LAYER)
+    if layer is None:
+        return 0
+    spread_two_sided(bm, layer)
+    attr = bm.faces.layers.int.get(DOUBLE_SIDED_ATTR) or bm.faces.layers.int.new(DOUBLE_SIDED_ATTR)
+    layer = bm.faces.layers.int.get(TWO_SIDED_LAYER)
+    variant = {}
+    count = 0
+    for f in bm.faces:
+        if not f[layer]:
+            continue
+        idx = f.material_index
+        if idx not in variant:
+            mat = materials[idx] if idx < len(materials) else None
+            var = two_sided_material(mat)
+            if var is mat:
+                variant[idx] = idx
+            else:
+                materials.append(var)
+                variant[idx] = len(materials) - 1
+        f.material_index = variant[idx]
+        f[attr] = 1
+        count += 1
+    bm.faces.layers.int.remove(bm.faces.layers.int.get(TWO_SIDED_LAYER))
+    return count
 
 
 def make_two_sided(bm, inner_offset=0.01):

@@ -33,6 +33,7 @@ def _pipeline_kwargs(s):
         remove_enclosed=s.remove_enclosed,
         on_ground=s.on_ground,
         two_sided=s.two_sided,
+        two_sided_mode=s.two_sided_mode,
         remove_unrelated=s.remove_unrelated,
         keep_buildings=s.keep_buildings,
         keep_distance=s.keep_distance,

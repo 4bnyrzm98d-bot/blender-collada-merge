@@ -29,11 +29,16 @@ the Import section shows a red warning.
    - faces are oriented outward (ray test with a crack-leak probe); hidden inner faces are removed;
    - coplanar faces lying on top of each other (the same surface twice with another
      triangulation, a panel drawn onto a wall) are cut so only one layer remains – no z-fighting;
-     a small face on a bigger one stays, the bigger one gets a hole under it;
-   - free-standing faces get a reversed twin, faces in niches / under eaves a 1 cm offset twin
-     with rims; faces that point up with nothing below them (passage floors, steps, cornice
-     tops, eaves without soffit) get a 1 cm offset back face closed by a rim, so the bottom of
-     the model is never red; shading uses area-weighted custom normals.
+     a small face on a bigger one stays, the bigger one gets a hole under it; the same for a
+     hidden second layer up to 3 cm behind a face pointing the same way;
+   - a surface modelled as two faces back to back becomes one face;
+   - faces that must be seen from both sides (free-standing walls, canopies, faces in niches or
+     under eaves, faces that point up with nothing below them – passage floors, steps, cornice
+     tops, eaves without soffit) get a two-sided variant of their material (`<name>_2s`,
+     backface culling off → glTF `doubleSided: true`). There is only one layer of faces, so
+     nothing flickers, in a glTF viewer or in Blender's viewport. *Two-Sided By: Reversed Copy*
+     switches back to the old reversed copies (1 cm behind, with rims) for viewers that ignore
+     `doubleSided`; shading uses area-weighted custom normals.
 3. **Test** – right after the repair (or with *Test All Models* later) the result is
    "photographed" with rays from 97 directions above the horizon and compared with a reference
    (the same model without orientation and without removed faces). A model is **Correct** when
@@ -41,7 +46,7 @@ the Import section shows a red warning.
      from above and the sides, plus vertical rays from below for the bottom of the model,
    - no ray passes where the original has a visible face (a deleted face),
    - there are no duplicate and no zero-area faces and no faces lying on another face pointing the
-     same way (z-fighting, over 10 cm²).
+     same way or up to 3 cm behind one (z-fighting, over 10 cm²).
 
    Rays through hairline cracks, the underside of the base and two-sided faces do not count.
 

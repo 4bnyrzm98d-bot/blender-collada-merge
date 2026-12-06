@@ -102,10 +102,15 @@ def _convex(vs, normal, eps=1e-3):
     return True
 
 
-def find_overlaps(bm, plane_tol=2e-4, same_dir=0.999, only=None):
+def find_overlaps(bm, plane_tol=2e-4, same_dir=0.999, only=None, depth=0.0, opposite=False):
     """{face: (share covered, set of covering faces)} for every face (of
     `only`, if given) that has at least one sample point inside another
-    same-direction coplanar face."""
+    same-direction coplanar face - or, with `depth`, inside a same-direction
+    face lying up to `depth` IN FRONT of it (a second layer of a wall a few
+    millimetres or centimetres before it: from outside only the front layer
+    can be seen, and from afar the two flicker). With `opposite`, the covering
+    faces are those pointing the other way in the same plane instead (a
+    surface modelled as two back-to-back faces)."""
     bm.faces.ensure_lookup_table()
     bm.normal_update()
     bvh = BVHTree.FromBMesh(bm)
@@ -118,14 +123,18 @@ def find_overlaps(bm, plane_tol=2e-4, same_dir=0.999, only=None):
         pts = face_samples(f)
         covered, covers = 0, set()
         for p in pts:
-            for co, _nn, idx, _dist in bvh.find_nearest_range(p, plane_tol):
+            for co, _nn, idx, _dist in bvh.find_nearest_range(p, max(plane_tol, depth)):
                 if idx == f.index:
                     continue
                 g = faces[idx]
-                if g.normal.dot(n) < same_dir:
+                dot = g.normal.dot(n)
+                if (dot > -same_dir) if opposite else (dot < same_dir):
                     continue
                 d = co - p
-                if (d - n * d.dot(n)).length < 1e-6:  # p projects INTO g, not onto its edge
+                h = d.dot(n)
+                if abs(h) > plane_tol and not (0.0 < h <= depth):
+                    continue  # not in the plane and not in front
+                if (d - n * h).length < 1e-6:  # p projects INTO g, not onto its edge
                     covered += 1
                     covers.add(g)
                     break
@@ -149,8 +158,8 @@ def _inside_any(point, faces):
     return any(g.is_valid and intersect_face_point(g, point) for g in faces)
 
 
-def _remove_pass(bm, plane_tol, only=None):
-    found = find_overlaps(bm, plane_tol, only=only)
+def _remove_pass(bm, plane_tol, only=None, depth=0.0, opposite=False, keepers=None):
+    found = find_overlaps(bm, plane_tol, only=only, depth=depth, opposite=opposite)
     cut, area = 0, 0.0
     for f in sorted(found, key=lambda x: -x.calc_area()):
         if not f.is_valid:
@@ -175,7 +184,7 @@ def _remove_pass(bm, plane_tol, only=None):
         # the (inset) samples do not see.
         pieces = [f]
         for g in covers:
-            glo, ghi = _bbox(g.verts, 1e-4)
+            glo, ghi = _bbox(g.verts, 1e-4 + depth)  # a cover may lie up to depth in front
             for e in g.edges:
                 a, b = e.verts[0].co.copy(), e.verts[1].co.copy()
                 no = n.cross(b - a)
@@ -195,13 +204,15 @@ def _remove_pass(bm, plane_tol, only=None):
                                 if isinstance(x, bmesh.types.BMFace) and in_plane(x)]
         drop = [p for p in pieces if in_plane(p) and _inside_any(inside_point(p), covers)]
         if drop:
+            if keepers is not None:
+                keepers.update(g for g in covers if g.is_valid)
             cut += 1
             area += sum(p.calc_area() for p in drop)
             bmesh.ops.delete(bm, geom=drop, context='FACES_ONLY')
     return cut, area
 
 
-def remove_coplanar_overlaps(bm, plane_tol=2e-4, passes=3, only=None):
+def remove_coplanar_overlaps(bm, plane_tol=2e-4, passes=3, only=None, depth=0.0):
     """Remove the part of every face that lies on another same-direction face.
 
     Faces are handled from the largest: each is cut along the outlines of the
@@ -212,11 +223,14 @@ def remove_coplanar_overlaps(bm, plane_tol=2e-4, passes=3, only=None):
     shared edges, so neighbours get the new vertices too (no T-junctions).
     A few passes catch overlaps the first sampling missed. With `only`, just
     those faces are cut (where they lie on others), the others stay whole.
+    With `depth`, a face is also cut where a same-direction face lies up to
+    `depth` in front of it (the hidden back layer goes, the visible one
+    stays).
     Returns (faces changed, area removed).
     """
     total_cut, total_area = 0, 0.0
     for _ in range(passes):
-        cut, area = _remove_pass(bm, plane_tol, only)
+        cut, area = _remove_pass(bm, plane_tol, only, depth)
         if only is not None:
             break
         total_cut += cut
@@ -228,9 +242,27 @@ def remove_coplanar_overlaps(bm, plane_tol=2e-4, passes=3, only=None):
     return total_cut, total_area
 
 
-def overlapping_faces(bm, plane_tol=2e-4, min_area=1e-3):
+def merge_back_to_back(bm, plane_tol=2e-4):
+    """A surface modelled as two faces back to back (a free-standing wall,
+    a fence, a sign of zero thickness whose two sides were not recognised as
+    a SketchUp front/back pair): the part of the larger face lying on the
+    smaller one is removed and the smaller one is returned, to be made
+    two-sided by its material. One layer: nothing flickers, also in Blender's
+    viewport, which draws back faces.
+    Returns the set of faces to make two-sided."""
+    keepers = set()
+    for _ in range(3):
+        cut, _area = _remove_pass(bm, plane_tol, opposite=True, keepers=keepers)
+        if not cut:
+            break
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    bm.faces.ensure_lookup_table()
+    return {f for f in keepers if f.is_valid}
+
+
+def overlapping_faces(bm, plane_tol=2e-4, min_area=1e-3, depth=0.0):
     """Indices of faces that still lie on another same-direction face over at
     least `min_area` (10 cm2; smaller slivers do not flicker visibly), for the
     test. Reversed two-sided twins point the other way: not counted."""
-    return sorted(f.index for f, (share, _c) in find_overlaps(bm, plane_tol).items()
+    return sorted(f.index for f, (share, _c) in find_overlaps(bm, plane_tol, depth=depth).items()
                   if share * f.calc_area() >= min_area)

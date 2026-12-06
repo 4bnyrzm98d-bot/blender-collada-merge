@@ -47,6 +47,7 @@ from mathutils.bvhtree import BVHTree
 
 from .geometry.build import exact_area
 from .geometry.overlap import overlapping_faces
+from .tags import DOUBLE_SIDED_ATTR
 
 # 24 azimuths x 4 elevations above the horizon + one view from the top
 VIEWS = [Vector((math.cos(a), math.sin(a), h)).normalized()
@@ -70,7 +71,7 @@ def _position_key(face):
 
 def topology_counts(bm):
     """Duplicate faces (same vertices), zero-area faces, faces lying on another
-    face pointing the same way (z-fighting), edges whose two faces disagree on
+    face pointing the same way or up to 3 cm behind one (z-fighting), edges whose two faces disagree on
     winding (invisible, reported only)."""
     keys, dup = set(), 0
     for f in bm.faces:
@@ -79,7 +80,7 @@ def topology_counts(bm):
         keys.add(k)
     zero = sum(1 for f in bm.faces if exact_area(f) < 1e-9)
     incons = sum(1 for e in bm.edges if len(e.link_faces) == 2 and not e.is_contiguous)
-    overlaps = overlapping_faces(bm)
+    overlaps = overlapping_faces(bm, depth=0.03)  # also layers up to 3 cm apart
     return {"duplicate_faces": dup, "zero_area": zero, "inconsistent_edges": incons,
             "overlapping_faces": len(overlaps), "overlap_face_ids": overlaps[:200]}
 
@@ -103,6 +104,10 @@ def verify_bmesh(bm, ref_bm, grid=120, probe=0.02, depth_tol=0.25, progress=None
     for f in bm.faces:
         by_pos.setdefault(_position_key(f), []).append(f.index)
     has_twin = {i for group in by_pos.values() if len(group) > 1 for i in group}
+    # faces shown from both sides by their material (glTF doubleSided)
+    ds = bm.faces.layers.int.get(DOUBLE_SIDED_ATTR)
+    if ds is not None:
+        has_twin |= {f.index for f in bm.faces if f[ds]}
     base = {f.index for f in bm.faces
             if f.normal.z < -0.999 and all(abs(v.co.z - lo.z) < 0.02 for v in f.verts)}
     normals = [f.normal.copy() for f in bm.faces]

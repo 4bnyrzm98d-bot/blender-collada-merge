@@ -104,6 +104,16 @@ class UniteModelSettings(bpy.types.PropertyGroup):
         description="Faces open to the outside on both sides (free-standing walls, "
                     "canopies, fences) get a reversed copy so they look right from both sides",
     )
+    two_sided_mode: EnumProperty(
+        name="Two-Sided By",
+        items=(('MATERIAL', "Material (glTF doubleSided)",
+                "The face is drawn from both sides by its material: no second layer, "
+                "no z-fighting"),
+               ('GEOMETRY', "Reversed Copy",
+                "A reversed copy of the face (1 cm behind it where only its back is "
+                "seen a little); for viewers that ignore doubleSided")),
+        default='MATERIAL',
+    )
     on_ground: BoolProperty(
         name="Stands on Ground", default=True,
         description="The model stands on terrain at its lowest point: it is never "

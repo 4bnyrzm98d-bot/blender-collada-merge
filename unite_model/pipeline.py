@@ -25,8 +25,9 @@ from mathutils import Vector
 from .geometry.build import (exact_area, build_bmesh, remove_back_faces, remove_degenerate,
                              triangulate_bent, weld)
 from .geometry.fill import close_gaps, fill_missing_faces
-from .geometry.orient import make_two_sided, mark_open_undersides, orient_outward
-from .geometry.overlap import remove_coplanar_overlaps
+from .geometry.orient import (make_two_sided, make_two_sided_by_material, mark_open_undersides,
+                              orient_outward)
+from .geometry.overlap import merge_back_to_back, remove_coplanar_overlaps
 from .geometry.unrelated import describe_parts, find_unrelated
 from .tags import FLOOR_LAYER, REMOVED_TAG, RESULT_TAG, TWO_SIDED_LAYER, is_generated
 
@@ -112,6 +113,11 @@ def remove_previous_results(collection):
                 bpy.data.meshes.remove(me)
 
 
+# a same-direction face up to this far in front of another one hides it and,
+# seen from afar, flickers with it (z-fighting): the hidden layer is removed
+LAYER_DEPTH = 0.03
+
+
 class _Laps:
     """Seconds spent in each pipeline step, stored as stats["time_<step>"]."""
 
@@ -149,7 +155,7 @@ def source_objects(collection):
 
 
 def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
-                remove_enclosed=True, on_ground=True, two_sided=True, ray_count=48,
+                remove_enclosed=True, on_ground=True, two_sided=True, two_sided_mode='MATERIAL', ray_count=48,
                 remove_unrelated=True, keep_buildings='MAIN', keep_distance=1.0,
                 keep_removed=True, remove_ground=True, close_gap=0.4, fill_holes=True):
     """Run the geometry pipeline on all meshes of `collection`.
@@ -238,9 +244,19 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
 
     if fix_normals and bm.faces:
         # after orientation: overlapping layers then point the same way
-        changed, area = remove_coplanar_overlaps(bm)
+        changed, area = remove_coplanar_overlaps(bm, depth=LAYER_DEPTH)
         stats["overlap_faces_fixed"] = changed
         stats["overlap_area"] = round(area, 3)
+
+    if fix_normals and two_sided and two_sided_mode == 'MATERIAL' and bm.faces:
+        # create the layer first: a new layer invalidates face references
+        layer = bm.faces.layers.int.get(TWO_SIDED_LAYER) or bm.faces.layers.int.new(TWO_SIDED_LAYER)
+        keep = merge_back_to_back(bm)
+        layer = bm.faces.layers.int.get(TWO_SIDED_LAYER)
+        for f in keep:
+            if not f[layer]:
+                f[layer] = 1
+        stats["back_to_back_merged"] = len(keep)
 
     stats["degenerate_removed"] += remove_degenerate(bm, merge_distance)
     lap(stats, "overlaps")
@@ -248,7 +264,10 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
     # Last geometry step: nothing may weld after the twins exist.
     if two_sided:
         stats["open_undersides"] = mark_open_undersides(bm) if fix_normals else 0
-        stats["two_sided_faces"] = make_two_sided(bm)
+        if two_sided_mode == 'MATERIAL':
+            stats["two_sided_faces"] = make_two_sided_by_material(bm, materials)
+        else:
+            stats["two_sided_faces"] = make_two_sided(bm)
     else:
         layer = bm.faces.layers.int.get(TWO_SIDED_LAYER)
         if layer is not None:
@@ -258,7 +277,7 @@ def unite_bmesh(collection, merge_distance=1e-4, fix_normals=True,
 
 
 def unite_collection(collection, merge_distance=1e-4, fix_normals=True,
-                     remove_enclosed=True, on_ground=True, two_sided=True,
+                     remove_enclosed=True, on_ground=True, two_sided=True, two_sided_mode='MATERIAL',
                      smooth_angle=math.radians(30.0), ray_count=48,
                      remove_unrelated=True, keep_buildings='MAIN',
                      keep_distance=1.0, keep_removed=True, remove_ground=True,
@@ -272,6 +291,7 @@ def unite_collection(collection, merge_distance=1e-4, fix_normals=True,
     bm, materials, stats, removed_bm = unite_bmesh(
         collection, merge_distance=merge_distance, fix_normals=fix_normals,
         remove_enclosed=remove_enclosed, on_ground=on_ground, two_sided=two_sided,
+        two_sided_mode=two_sided_mode,
         ray_count=ray_count, remove_unrelated=remove_unrelated,
         keep_buildings=keep_buildings, keep_distance=keep_distance,
         keep_removed=keep_removed, remove_ground=remove_ground,

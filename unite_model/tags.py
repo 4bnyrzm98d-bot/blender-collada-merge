@@ -21,6 +21,9 @@ REMOVED_TAG = "unite_model_removed"    # hidden object with the removed parts
 # bmesh face layers used inside the pipeline
 TWO_SIDED_LAYER = "unite_two_sided"
 FLOOR_LAYER = "unite_filled_floor"
+# face attribute kept on the result: the face is shown from both sides by its
+# material (glTF doubleSided) instead of a reversed copy
+DOUBLE_SIDED_ATTR = "unite_double_sided"
 
 # test result, stored on the model collection and on its result object
 VERDICT_KEY = "unite_verdict"          # "CORRECT" or "TO_CHECK"

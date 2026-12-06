@@ -131,6 +131,9 @@ class UNITE_PT_repair(_SubPanel, bpy.types.Panel):
             col.prop(s, "fix_normals")
             col.prop(s, "remove_enclosed")
             col.prop(s, "two_sided")
+            sub = col.column()
+            sub.active = s.two_sided
+            sub.prop(s, "two_sided_mode", text="")
             col.prop(s, "on_ground")
             col.prop(s, "smooth_angle")
             col.separator()
